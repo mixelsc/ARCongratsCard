@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
+  <title>AR Congrats - Sunshine</title>
+  <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js"></script>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    #cam-feed-video {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      z-index: 1;
+      background: #000;
+      display: none;
+    }
+    a-scene {
+      position: fixed !important;
+      inset: 0 !important;
+      width: 100% !important;
+      height: 100% !important;
+      z-index: 2;
+      background: transparent !important;
+    }
+    a-scene canvas.a-canvas {
+      background: transparent !important;
+    }
+    .mindar-ui-overlay {
+      display: none !important;
+    }
+    #top-bar {
+      position: fixed;
+      top: 12px;
+      right: 12px;
+      z-index: 85;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      max-width: 95vw;
+      justify-content: flex-end;
+    }
+    .hud-btn {
+      padding: 8px 14px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #fff;
+      background: rgba(15, 18, 24, 0.82);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    #status-pill {
+      position: fixed;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 70;
+      padding: 8px 16px;
+      border-radius: 999px;
+      background: rgba(0, 0, 0, 0.75);
+      color: #fff;
+      font-size: 13px;
+      pointer-events: none;
+      white-space: nowrap;
+      max-width: 92vw;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #black-fallback-stage {
+      position: fixed;
+      inset: 0;
+      z-index: 40;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: #000;
+    }
+    #fallback-canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .a-enter-vr, .a-enter-ar {
+      display: none !important;
+    }
+  </style>
+</head>
+<body>
+  <div id="top-bar">
+    <button id="switch-cam-btn" class="hud-btn" type="button" style="display: none;">สลับกล้อง</button>
+    <button id="mode-switch-btn" class="hud-btn" type="button" style="display: none;">ดูแบบไม่เปิดกล้อง</button>
+  </div>
+
+  <div id="status-pill">กำลังขออนุญาตเปิดกล้อง...</div>
+
+  <video id="cam-feed-video" autoplay playsinline webkit-playsinline muted></video>
+
+  <div id="black-fallback-stage">
+    <canvas id="fallback-canvas"></canvas>
+  </div>
+
+  <a-scene
+    id="ar-scene"
+    mindar-image="imageTargetSrc: ./targets.mind; autoStart: false; filterMinCF: 0.0001; filterBeta: 0.001;"
+    color-space="sRGB"
+    renderer="colorManagement: true, physicallyCorrectLights: true, alpha: true"
+    vr-mode-ui="enabled: false"
+    device-orientation-permission-ui="enabled: false"
+  >
+    <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
+
+    <a-entity id="qr-anchor" mindar-image-target="targetIndex: 0">
+      <a-plane
+        id="character-plane"
+        position="0.07 -0.20 0.00"
+        rotation="0 0 0"
+        width="3.378"
+        height="1.900"
+        visible="false"
+        material="transparent: true; side: double;"
+      ></a-plane>
+    </a-entity>
+  </a-scene>
+
+  <video
+    id="congrats-video"
+    preload="auto"
+    loop
+    playsinline
+    webkit-playsinline
+    crossorigin="anonymous"
+    style="display:none;"
+  ></video>
+
+  <script>
+    const DEFAULT_AR_PLANE = { x: 0.07, y: -0.20, z: 0.00, scale: 1.90 };
+    const DEFAULT_FB_PLANE = { x: -0.34, y: 0.00, z: -0.03, scale: 2.96 };
+    const DEFAULT_TRACK_SMOOTH = 0.12;
+
+    const cacheBust = `v=${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+    const switchCamBtn = document.getElementById('switch-cam-btn');
+    const modeSwitchBtn = document.getElementById('mode-switch-btn');
+    const statusPill = document.getElementById('status-pill');
+    const camFeedVideo = document.getElementById('cam-feed-video');
+    const blackStage = document.getElementById('black-fallback-stage');
+    const fallbackCanvas = document.getElementById('fallback-canvas');
+    const sceneEl = document.getElementById('ar-scene');
+    const anchorEl = document.getElementById('qr-anchor');
+    const videoEl = document.getElementById('congrats-video');
+    const planeEl = document.getElementById('character-plane');
+
+    videoEl.src = `./congrats.mov?${cacheBust}`;
+    videoEl.load();
+    sceneEl.setAttribute(
+      'mindar-image',
+      `imageTargetSrc: ./targets.mind?${cacheBust}; autoStart: false; filterMinCF: 0.0001; filterBeta: 0.001;`
+    );
+    fetch(`./targets.mind?${cacheBust}`, { cache: 'no-store' }).catch(() => {});
+
+    const bgImg = new Image();
+    bgImg.crossOrigin = 'anonymous';
+    bgImg.src = `./bg.jpg?${cacheBust}`;
+
+    let isBlackFallbackActive = false;
+    let fallbackRafId = null;
+    let liveStream = null;
+    let facingMode = 'environment';
+    let sceneLoaded = false;
+
+    function applyArPlaneTransform() {
+      const aspect = (videoEl.videoWidth && videoEl.videoHeight)
+        ? (videoEl.videoWidth / videoEl.videoHeight)
+        : (16 / 9);
+      const h = DEFAULT_AR_PLANE.scale;
+      const w = h * aspect;
+
+      planeEl.setAttribute(
+        'position',
+        `${DEFAULT_AR_PLANE.x.toFixed(2)} ${DEFAULT_AR_PLANE.y.toFixed(2)} ${DEFAULT_AR_PLANE.z.toFixed(2)}`
+      );
+      planeEl.setAttribute('width', w.toFixed(3));
+      planeEl.setAttribute('height', h.toFixed(3));
+    }
+
+    videoEl.addEventListener('loadedmetadata', applyArPlaneTransform);
+    videoEl.addEventListener('error', () => {
+      statusPill.textContent = 'โหลดวิดีโอ congrats.mov ไม่สำเร็จ';
+    });
+
+    sceneEl.addEventListener('loaded', () => {
+      sceneLoaded = true;
+      applyChromaMaterial();
+      applyArPlaneTransform();
+    });
+
+    // --- ตัวกรองลดอาการกระตุก/ขยับไปมาของ Target ในโหมดกล้องสด ---
+    let hasSmoothedPose = false;
+    const smoothPos = new THREE.Vector3();
+    const smoothQuat = new THREE.Quaternion();
+    const smoothScale = new THREE.Vector3(1, 1, 1);
+
+    function stabilizeAnchorPose() {
+      if (!isBlackFallbackActive && anchorEl && anchorEl.object3D && anchorEl.object3D.visible) {
+        const obj = anchorEl.object3D;
+        if (!hasSmoothedPose) {
+          smoothPos.copy(obj.position);
+          smoothQuat.copy(obj.quaternion);
+          smoothScale.copy(obj.scale);
+          hasSmoothedPose = true;
+        } else {
+          const posDelta = smoothPos.distanceTo(obj.position);
+          if (posDelta > 0.003) {
+            smoothPos.lerp(obj.position, DEFAULT_TRACK_SMOOTH);
+          }
+          smoothQuat.slerp(obj.quaternion, DEFAULT_TRACK_SMOOTH);
+          smoothScale.lerp(obj.scale, DEFAULT_TRACK_SMOOTH);
+
+          obj.position.copy(smoothPos);
+          obj.quaternion.copy(smoothQuat);
+          obj.scale.copy(smoothScale);
+        }
+      }
+      requestAnimationFrame(stabilizeAnchorPose);
+    }
+    requestAnimationFrame(stabilizeAnchorPose);
+
+    // --- 1. Chroma Key Shader Material (Green Screen Removal) ---
+    const videoTexture = new THREE.VideoTexture(videoEl);
+    videoTexture.minFilter = THREE.LinearFilter;
+    videoTexture.magFilter = THREE.LinearFilter;
+    videoTexture.generateMipmaps = false;
+    videoTexture.colorSpace = THREE.SRGBColorSpace;
+
+    const chromaUniforms = {
+      uMap: { value: videoTexture },
+      uKeyColor: { value: new THREE.Color(0x00ff00) },
+      uSimilarity: { value: 0.42 },
+      uSmoothness: { value: 0.08 },
+      uSpill: { value: 0.25 }
+    };
+
+    const chromaMaterial = new THREE.ShaderMaterial({
+      uniforms: chromaUniforms,
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D uMap;
+        uniform vec3 uKeyColor;
+        uniform float uSimilarity;
+        uniform float uSmoothness;
+        uniform float uSpill;
+        varying vec2 vUv;
+
+        void main() {
+          vec4 tex = texture2D(uMap, vUv);
+          vec3 rgb = tex.rgb;
+
+          float y1 = 0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b;
+          float cr1 = rgb.r - y1;
+          float cb1 = rgb.b - y1;
+
+          float y2 = 0.299 * uKeyColor.r + 0.587 * uKeyColor.g + 0.114 * uKeyColor.b;
+          float cr2 = uKeyColor.r - y2;
+          float cb2 = uKeyColor.b - y2;
+
+          float dist = length(vec2(cr1 - cr2, cb1 - cb2));
+          float alpha = smoothstep(uSimilarity, uSimilarity + uSmoothness, dist);
+
+          float maxRB = max(rgb.r, rgb.b);
+          if (rgb.g > maxRB) {
+            float excess = rgb.g - maxRB;
+            rgb.g -= excess * clamp(uSpill * 2.0, 0.0, 1.0);
+          }
+
+          if (alpha < 0.01) discard;
+          gl_FragColor = vec4(rgb, alpha * tex.a);
+        }
+      `,
+      transparent: true,
+      side: THREE.DoubleSide
+    });
+
+    function applyChromaMaterial() {
+      const mesh = planeEl.getObject3D('mesh');
+      if (mesh && mesh.material !== chromaMaterial) {
+        mesh.material = chromaMaterial;
+      }
+    }
+
+    planeEl.addEventListener('object3dset', (e) => {
+      if (e.detail.type === 'mesh') applyChromaMaterial();
+    });
+    applyChromaMaterial();
+    applyArPlaneTransform();
+
+    function pumpVideoTexture() {
+      if (videoEl.readyState >= 2 && videoEl.videoWidth > 0 && videoEl.videoHeight > 0 && !videoEl.paused) {
+        videoTexture.needsUpdate = true;
+      }
+      requestAnimationFrame(pumpVideoTexture);
+    }
+    requestAnimationFrame(pumpVideoTexture);
+
+    // --- 2. Fallback Renderer on bg.jpg (Contain Fit + True Green Chroma Key) ---
+    const fbCtx = fallbackCanvas.getContext('2d', { willReadFrequently: true });
+    const offCanvas = document.createElement('canvas');
+    const offCtx = offCanvas.getContext('2d', { willReadFrequently: true });
+
+    function resizeFallbackCanvas() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      fallbackCanvas.width = Math.floor(window.innerWidth * dpr);
+      fallbackCanvas.height = Math.floor(window.innerHeight * dpr);
+    }
+    window.addEventListener('resize', resizeFallbackCanvas);
+    window.addEventListener('orientationchange', () => setTimeout(resizeFallbackCanvas, 120));
+    resizeFallbackCanvas();
+
+    function drawBgContain(cw, ch) {
+      fbCtx.fillStyle = '#000000';
+      fbCtx.fillRect(0, 0, cw, ch);
+
+      if (bgImg.complete && bgImg.naturalWidth > 0 && bgImg.naturalHeight > 0) {
+        const iw = bgImg.naturalWidth;
+        const ih = bgImg.naturalHeight;
+        const scale = Math.min(cw / iw, ch / ih);
+        const dw = iw * scale;
+        const dh = ih * scale;
+        const dx = (cw - dw) * 0.5;
+        const dy = (ch - dh) * 0.5;
+        fbCtx.drawImage(bgImg, dx, dy, dw, dh);
+      }
+    }
+
+    function renderFallbackFrame() {
+      if (!isBlackFallbackActive) return;
+
+      const cw = fallbackCanvas.width;
+      const ch = fallbackCanvas.height;
+      drawBgContain(cw, ch);
+
+      if (videoEl.readyState >= 2 && videoEl.videoWidth && videoEl.videoHeight) {
+        const vw = videoEl.videoWidth;
+        const vh = videoEl.videoHeight;
+        if (offCanvas.width !== vw || offCanvas.height !== vh) {
+          offCanvas.width = vw;
+          offCanvas.height = vh;
+        }
+
+        offCtx.drawImage(videoEl, 0, 0, vw, vh);
+        const frame = offCtx.getImageData(0, 0, vw, vh);
+        const data = frame.data;
+
+        const similarity = chromaUniforms.uSimilarity.value;
+        const smoothness = chromaUniforms.uSmoothness.value;
+        const spill = chromaUniforms.uSpill.value;
+
+        for (let i = 0; i < data.length; i += 4) {
+          let r = data[i] / 255;
+          let g = data[i + 1] / 255;
+          let b = data[i + 2] / 255;
+
+          const greenDist = Math.hypot(r - 0.0, g - 1.0, b - 0.0);
+
+          let alpha = 1.0;
+          if (greenDist <= similarity) {
+            alpha = 0.0;
+          } else if (greenDist < similarity + smoothness) {
+            const t = (greenDist - similarity) / smoothness;
+            alpha = t * t * (3 - 2 * t);
+          }
+
+          const maxRB = Math.max(r, b);
+          if (g > maxRB) {
+            g = Math.max(0, g - (g - maxRB) * Math.min(1, spill * 2.5));
+          }
+
+          data[i] = Math.round(r * 255);
+          data[i + 1] = Math.round(g * 255);
+          data[i + 2] = Math.round(b * 255);
+          data[i + 3] = Math.round(alpha * (data[i + 3] / 255) * 255);
+        }
+
+        offCtx.putImageData(frame, 0, 0);
+
+        const depthScale = Math.max(0.25, 1 + DEFAULT_FB_PLANE.z * 0.25);
+        const scaleFactor = (DEFAULT_FB_PLANE.scale / 1.96) * depthScale;
+        const targetH = Math.min(ch * 0.72 * scaleFactor, (cw * 0.88 * scaleFactor) / (vw / vh));
+        const targetW = targetH * (vw / vh);
+        const offsetX = DEFAULT_FB_PLANE.x * (cw * 0.25);
+        const offsetY = -DEFAULT_FB_PLANE.y * (ch * 0.25);
+        const drawX = (cw - targetW) * 0.5 + offsetX;
+        const drawY = (ch - targetH) * 0.5 + offsetY;
+
+        fbCtx.drawImage(offCanvas, drawX, drawY, targetW, targetH);
+      }
+
+      fallbackRafId = requestAnimationFrame(renderFallbackFrame);
+    }
+
+    // --- 3. Live Camera & Automatic Fallback on bg.jpg ---
+    function stopLiveStream() {
+      if (liveStream) {
+        liveStream.getTracks().forEach((track) => track.stop());
+        liveStream = null;
+      }
+      camFeedVideo.srcObject = null;
+      camFeedVideo.style.display = 'none';
+    }
+
+    async function startLiveCameraFeed() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error('NO_GET_USER_MEDIA');
+      }
+
+      const constraintsList = [
+        { video: { facingMode: { ideal: facingMode } }, audio: false },
+        { video: true, audio: false }
+      ];
+
+      let stream = null;
+      let lastErr = null;
+      for (const c of constraintsList) {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia(c);
+          if (stream && stream.getVideoTracks().length > 0) break;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+
+      if (!stream) {
+        throw lastErr || new Error('CAMERA_STREAM_FAILED');
+      }
+
+      if (liveStream) {
+        liveStream.getTracks().forEach((t) => t.stop());
+      }
+
+      liveStream = stream;
+      camFeedVideo.srcObject = stream;
+      camFeedVideo.style.display = 'block';
+      await camFeedVideo.play();
+    }
+
+    async function startVideoPlayback() {
+      applyChromaMaterial();
+      applyArPlaneTransform();
+      try {
+        await videoEl.play();
+        videoTexture.needsUpdate = true;
+      } catch (_) {
+        videoEl.muted = true;
+        await videoEl.play().catch(() => {});
+        videoTexture.needsUpdate = true;
+      }
+    }
+
+    async function activateBgFallback() {
+      isBlackFallbackActive = true;
+      hasSmoothedPose = false;
+      stopLiveStream();
+      planeEl.setAttribute('visible', 'false');
+      blackStage.style.display = 'flex';
+      switchCamBtn.style.display = 'none';
+      modeSwitchBtn.style.display = 'inline-block';
+      modeSwitchBtn.textContent = 'ลองเปิดกล้อง';
+      statusPill.textContent = 'กำลังเล่นบนพื้นหลัง';
+
+      await startVideoPlayback();
+      cancelAnimationFrame(fallbackRafId);
+      renderFallbackFrame();
+    }
+
+    async function tryStartMindARSafely() {
+      if (!sceneLoaded) {
+        await new Promise((resolve) => sceneEl.addEventListener('loaded', resolve, { once: true }));
+      }
+      await new Promise((r) => setTimeout(r, 120));
+
+      const arSystem = sceneEl.systems && sceneEl.systems['mindar-image-system'];
+      if (!arSystem || typeof arSystem.start !== 'function') return;
+
+      try {
+        await arSystem.start();
+      } catch (_) {}
+    }
+
+    async function activateCameraAR() {
+      isBlackFallbackActive = false;
+      hasSmoothedPose = false;
+      cancelAnimationFrame(fallbackRafId);
+      blackStage.style.display = 'none';
+      switchCamBtn.style.display = 'inline-block';
+      modeSwitchBtn.style.display = 'inline-block';
+      modeSwitchBtn.textContent = 'ดูแบบไม่เปิดกล้อง';
+      statusPill.textContent = 'กำลังเปิดกล้อง...';
+
+      try {
+        await startLiveCameraFeed();
+        applyChromaMaterial();
+        applyArPlaneTransform();
+
+        videoEl.muted = false;
+        await videoEl.play().catch(() => {});
+        videoEl.pause();
+        videoEl.currentTime = 0;
+        videoTexture.needsUpdate = true;
+
+        statusPill.textContent = 'ส่องกล้องไปที่รูป Target';
+        await tryStartMindARSafely();
+      } catch (_) {
+        await activateBgFallback();
+      }
+    }
+
+    window.addEventListener('error', () => {
+      if (!liveStream && !isBlackFallbackActive) activateBgFallback();
+    });
+
+    window.addEventListener('unhandledrejection', () => {
+      if (!liveStream && !isBlackFallbackActive) activateBgFallback();
+    });
+
+    switchCamBtn.addEventListener('click', async () => {
+      if (isBlackFallbackActive) return;
+      facingMode = facingMode === 'environment' ? 'user' : 'environment';
+      await activateCameraAR();
+    });
+
+    modeSwitchBtn.addEventListener('click', async () => {
+      if (isBlackFallbackActive) {
+        await activateCameraAR();
+      } else {
+        await activateBgFallback();
+      }
+    });
+
+    anchorEl.addEventListener('targetFound', async () => {
+      if (isBlackFallbackActive) return;
+      hasSmoothedPose = false;
+      planeEl.setAttribute('visible', 'true');
+      statusPill.textContent = 'กำลังเล่นวิดีโอ';
+      await startVideoPlayback();
+    });
+
+    anchorEl.addEventListener('targetLost', () => {
+      if (isBlackFallbackActive) return;
+      hasSmoothedPose = false;
+      planeEl.setAttribute('visible', 'false');
+      statusPill.textContent = 'ส่องกล้องไปที่รูป Target';
+      videoEl.pause();
+    });
+
+    window.addEventListener('DOMContentLoaded', () => {
+      activateCameraAR();
+    });
+  </script>
+</body>
+</html>
